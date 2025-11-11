@@ -1,0 +1,5 @@
+# requirements.txt
+pip install google-generativeai
+pip install scipy
+pip install numpy
+pip install tqdm  # For progress bars

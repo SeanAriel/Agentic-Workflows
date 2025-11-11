@@ -1,0 +1,65 @@
+# gcloud workflows run parallel-rag-workflow --location=us-central1 --data='{"query": "What is the employee bonus policy?"}'
+main:
+  params: [httpRequest]
+  steps:
+    - init:
+        assign:
+          - query: ${httpRequest.query}
+          - vector_search_url: "https://vector-search-worker-rohcvhiw6a-uc.a.run.app"
+          - synthesis_url: "https://synthesis-worker-rohcvhiw6a-uc.a.run.app"
+
+    - init_outputs:
+        assign:
+          - vector_context: null
+          - web_context: null
+
+    # 1. FAN-OUT: Run these two branches at the same time
+    - run_parallel_retrieval:
+        parallel:
+          shared: [query, vector_search_url, vector_context, web_context] # Variables readable by all branches
+          branches:
+            # Branch A: Get Vector Context
+            - get_vector_context:
+                steps:
+                  - call_vector_search:
+                      call: http.post
+                      args:
+                        url: ${vector_search_url}
+                        auth: { type: OIDC } # Securely authenticates
+                        body:
+                          query: ${query}
+                      result: vector_tmp # Store output in this variable
+                  - assign_vector_context:
+                      assign:
+                        - vector_context: ${vector_tmp.body.context}
+
+            # Branch B: Get Web Context (mocked for simplicity)
+            - get_web_context:
+                steps:
+                  - call_web_search_mock:
+                      call: sys.sleep # Simulate a 2-second web search
+                      args:
+                        seconds: 2
+                      result: web_search_raw
+                  - set_web_context:
+                      assign:
+                        - web_context: "Public News: Tech bonuses are expected to be 3-5%."
+
+    # 2. FAN-IN: Cloud Workflows automatically waits here until *both* branches finish.
+    # The results are available in 'vector_result' and 'web_result'.
+
+    # 3. SYNTHESIZE: Call the final function with the combined context
+    - synthesize_answer:
+        call: http.post
+        args:
+          url: ${synthesis_url}
+          auth: { type: OIDC }
+          body:
+            query: ${query}
+            vector_context: ${vector_context} # Extract context from branch A
+            web_context: ${web_context}    # Extract context from branch B
+        result: final_result
+
+    # 4. RETURN: Send the final answer back to the user
+    - return_final_answer:
+        return: ${final_result.body}
